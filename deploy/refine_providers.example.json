@@ -1,0 +1,45 @@
+{
+  "failure_threshold": 3,
+  "sensitive_scopes": ["private", "health", "finance"],
+  "providers": [
+    {
+      "name": "local-35b",
+      "kind": "local",
+      "base_url": "${APCA_LOCAL_BASE_URL}",
+      "model": "${APCA_LOCAL_MODEL}",
+      "api_key_env": "",
+      "priority": 10,
+      "timeout_s": 120,
+      "max_attempts": 2,
+      "cooldown_s": 300,
+      "allowed_scopes": [],
+      "enabled": true
+    },
+    {
+      "name": "cloud-main",
+      "kind": "cloud",
+      "base_url": "${APCA_CLOUD_BASE_URL}",
+      "model": "${APCA_CLOUD_MODEL}",
+      "api_key_env": "APCA_CLOUD_API_KEY",
+      "priority": 20,
+      "timeout_s": 60,
+      "max_attempts": 2,
+      "cooldown_s": 600,
+      "allowed_scopes": ["work", "public"],
+      "enabled": true
+    },
+    {
+      "name": "fake-dev",
+      "kind": "fake",
+      "base_url": "",
+      "model": "fake",
+      "api_key_env": "",
+      "priority": 99,
+      "timeout_s": 5,
+      "max_attempts": 1,
+      "cooldown_s": 60,
+      "allowed_scopes": [],
+      "enabled": false
+    }
+  ]
+}
