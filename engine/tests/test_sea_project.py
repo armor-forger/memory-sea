@@ -62,7 +62,7 @@ def test_f7_long_block_split_with_offsets():
     user_pieces = [tuple(r) for r in rows if r[1] == 1]
     assert [(p[2], p[3]) for p in user_pieces] == [(0, 2000), (2000, 3000)]
     body = _body(db, "s-3")
-    assert "丁" * 3000 in body and len(body) == 3000 + 1 + len("已记下。")
+    assert "字" * 3000 in body and len(body) == 3000 + 1 + len("已记下。")
 
 
 def test_f8_rebuild_is_deterministic():
