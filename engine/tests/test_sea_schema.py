@@ -36,6 +36,52 @@ def test_old_m1_tables_untouched():
     assert before == after
 
 
+def test_entity_model_tables_added(tmp_path):
+    """E 层新增表存在；旧表集合与列都不因新增而变。"""
+    path = tmp_path / "schema.db"
+    db = sqlite3.connect(path)
+    try:
+        old_ensure(db)
+        old_tables = set(_tables(db))
+        old_cols = [tuple(r) for r in db.execute("PRAGMA table_info(apca_envelopes)")]
+        sea_schema.ensure(db)
+        tables = set(_tables(db))
+        assert old_tables <= tables
+        assert [tuple(r) for r in db.execute("PRAGMA table_info(apca_envelopes)")] == old_cols
+        assert {
+            "apca_sea_entities",
+            "apca_sea_entity_aliases",
+            "apca_sea_entity_attrs",
+            "apca_sea_event_tags",
+            "apca_sea_event_participants",
+        } <= tables
+    finally:
+        db.close()
+
+
+def test_entity_indexes_added(tmp_path):
+    """E 层索引/部分唯一索引存在，且不重复建（幂等）。"""
+    db = sqlite3.connect(tmp_path / "idx.db")
+    try:
+        sea_schema.ensure(db)
+        first = {r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+        sea_schema.ensure(db)
+        second = {r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+        assert first == second
+        assert {
+            "idx_sea_entities_scope_canonical",
+            "idx_sea_entity_attrs_kv",
+            "idx_sea_event_tags_tag_event",
+            "idx_sea_participants_entity_event",
+            "idx_sea_event_participants_event",
+            "uq_sea_event_tags_one_primary",
+        } <= second
+    finally:
+        db.close()
+
+
 def test_foreign_keys_enforced():
     db = sea_schema.connect()
     assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1

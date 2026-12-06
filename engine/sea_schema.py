@@ -8,6 +8,9 @@ docs/OVERVIEW.md。
 - 原文与派生分离：raw_* 是证据，slices/turns 是可重建投影。
 - 水位按 (source_id, sid) 单设，绝不复用旧 apca_ingest_state.through_seq。
 - 所有 DELETE 依赖显式路径，不设级联删除到证据表。
+- 实体层（E）只新增 `apca_sea_entities` / `_entity_aliases` / `_entity_attrs`
+  / `_event_tags` / `_event_participants` 五表与索引，**不建边表**、不改旧表；
+  白名单外的新增一律走 `CREATE ... IF NOT EXISTS`，旧库可直接打开并补齐。
 """
 from __future__ import annotations
 
@@ -195,6 +198,83 @@ CREATE TABLE IF NOT EXISTS apca_sea_jobs (
     updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sea_jobs_state ON apca_sea_jobs(state, lease_until);
+
+-- 以下为实体/属性/标签/参与（E 层）预留，不建边表（关系靠关联表 + SQL 过滤）。
+-- entity alias/attr 的 scope_id 与 entities.scope_id 一致；跨 scope 不得写。
+CREATE TABLE IF NOT EXISTS apca_sea_entities (
+    entity_id   TEXT PRIMARY KEY,
+    canonical   TEXT NOT NULL,
+    type        TEXT NOT NULL,
+    scope_id    TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'active',   -- active | merged | archived
+    created_at  REAL NOT NULL,
+    updated_at  REAL NOT NULL,
+    UNIQUE (scope_id, canonical)
+);
+CREATE INDEX IF NOT EXISTS idx_sea_entities_scope_canonical
+    ON apca_sea_entities(scope_id, canonical);
+
+CREATE TABLE IF NOT EXISTS apca_sea_entity_aliases (
+    alias       TEXT NOT NULL,
+    entity_id   TEXT NOT NULL,
+    scope_id    TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'active',   -- active | rejected
+    confidence  REAL NOT NULL DEFAULT 1.0,
+    PRIMARY KEY (alias, scope_id),
+    FOREIGN KEY (entity_id) REFERENCES apca_sea_entities(entity_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sea_entity_aliases_entity
+    ON apca_sea_entity_aliases(entity_id);
+
+CREATE TABLE IF NOT EXISTS apca_sea_entity_attrs (
+    entity_id    TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    value_norm   TEXT NOT NULL,
+    value_raw    TEXT,
+    value_type   TEXT NOT NULL DEFAULT 'text',    -- text | phone | address | ...
+    valid_from   REAL NOT NULL,
+    valid_to     REAL,
+    evidence_ref TEXT,
+    scope_id     TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'current', -- current | superseded
+    PRIMARY KEY (entity_id, key, valid_from),
+    FOREIGN KEY (entity_id) REFERENCES apca_sea_entities(entity_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sea_entity_attrs_kv
+    ON apca_sea_entity_attrs(key, value_norm);
+CREATE INDEX IF NOT EXISTS idx_sea_entity_attrs_scope
+    ON apca_sea_entity_attrs(scope_id, key);
+
+CREATE TABLE IF NOT EXISTS apca_sea_event_tags (
+    event_id   TEXT NOT NULL,
+    tag        TEXT NOT NULL,
+    role       TEXT NOT NULL DEFAULT 'secondary', -- primary | secondary
+    source     TEXT,
+    confidence REAL NOT NULL DEFAULT 1.0,
+    PRIMARY KEY (event_id, tag),
+    FOREIGN KEY (event_id) REFERENCES apca_sea_shells(event_id)
+);
+-- 每个 event 至多一个主标签：部分唯一索引（只约束 role='primary' 的行）。
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sea_event_tags_one_primary
+    ON apca_sea_event_tags(event_id) WHERE role = 'primary';
+CREATE INDEX IF NOT EXISTS idx_sea_event_tags_tag_event
+    ON apca_sea_event_tags(tag, event_id);
+
+CREATE TABLE IF NOT EXISTS apca_sea_event_participants (
+    event_id   TEXT NOT NULL,
+    entity_id  TEXT NOT NULL,
+    role       TEXT NOT NULL DEFAULT 'participant',
+    modality   TEXT,
+    confidence REAL NOT NULL DEFAULT 1.0,
+    source_ref TEXT,
+    PRIMARY KEY (event_id, entity_id, role),
+    FOREIGN KEY (event_id) REFERENCES apca_sea_shells(event_id),
+    FOREIGN KEY (entity_id) REFERENCES apca_sea_entities(entity_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sea_participants_entity_event
+    ON apca_sea_event_participants(entity_id, event_id);
+CREATE INDEX IF NOT EXISTS idx_sea_event_participants_event
+    ON apca_sea_event_participants(event_id);
 """
 
 

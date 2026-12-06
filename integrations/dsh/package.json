@@ -1,9 +1,9 @@
 {
   "name": "@local/apca-memory-inject",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Append a short recent-activity block from APCA memory at the first step of a DSH session.",
+  "description": "APCA memory sea: one DSH plugin for first-step injection and silent session capture (only serverUrl + token needed).",
   "exports": {
     ".": "./index.js"
   },
@@ -14,6 +14,9 @@
   },
   "files": [
     "index.js",
+    "sync.cjs",
+    "status.cjs",
+    "selftest.mjs",
     "cordis.patch.yml",
     "README.md"
   ]

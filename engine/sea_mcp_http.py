@@ -14,6 +14,12 @@ stateless Streamable HTTP 暴露出来；只做传输，不复制工具实现：
 - GET  /mcp  → 405（Allow: POST）；不伪造 Mcp-Session-Id（无状态）。
 - GET  /health（可选）→ {"ok":true,"transport":"streamable-http","read_only":true}，
   不含路径/库名/统计；不带业务数据，故免令牌（探活需要）。
+- GET  /brief→ {"block","items","truncated","count"}：用
+  engine/sea_inject.build 按环境策略（APCA_CALLER_ID/SCOPES/LEVELS/CHANNELS）
+  取最近 7 天的可见人话，给 DSH 首步注入插件用。Bearer 与 /mcp 同一令牌集；
+  只读；空结果 block="" 且 200；内部错误 fail-open 成 block="" 且 200，
+  另带 {"error":"BRIEF_UNAVAILABLE"}（不含路径/SQL/异常栈）。
+  POST /brief → 405（Allow: GET）。
 - 其他路径 → 404；其他方法 → 405。
 
 安全：
@@ -47,6 +53,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+import sea_inject  # noqa: E402  /brief 复用同一注入块生成器（只读）
 import sea_mcp_server as sea_mcp  # noqa: E402  复用同一门面核心
 
 PROTOCOL_VERSION = sea_mcp.PROTOCOL_VERSION
@@ -62,6 +69,9 @@ MAX_DRAIN = 1024 * 1024       # 超限时最多丢弃 1 MiB 再回 413（客户�
 ENV_HTTP_TOKEN = "APCA_HTTP_TOKEN"
 MCP_PATH = "/mcp"
 HEALTH_PATH = "/health"
+BRIEF_PATH = "/brief"
+BRIEF_DAYS = 7                # /brief 固定时间窗：最近 7 天
+CODE_BRIEF_UNAVAILABLE = "BRIEF_UNAVAILABLE"
 
 _RPC_PARSE_ERROR = -32700
 _RPC_INTERNAL_ERROR = -32603
@@ -218,6 +228,34 @@ def _make_handler(root: Path, tokens: frozenset[str], policy, ref_key):
                 except OSError:
                     pass
 
+        # -- /brief：只读注入块（与 /mcp 同一 Bearer/环境策略） --
+        def _brief_payload(self) -> dict:
+            empty = {"block": "", "items": [], "truncated": False, "count": 0}
+            try:
+                res = sea_inject.build(
+                    self.app_root,
+                    caller=self.app_policy.caller,
+                    scopes=tuple(self.app_policy.scopes),
+                    levels=tuple(self.app_policy.levels),
+                    channels=tuple(self.app_policy.channels),
+                    days=BRIEF_DAYS,
+                )
+                payload = {
+                    "block": str(res.get("block") or ""),
+                    "items": list(res.get("items") or []),
+                    "truncated": bool(res.get("truncated")),
+                    "count": int(res.get("count") or 0),
+                }
+            except Exception:  # noqa: BLE001 - fail-open：只回稳定信息
+                payload = dict(empty, error=CODE_BRIEF_UNAVAILABLE)
+            if not payload["block"]:
+                payload["items"] = []
+                payload["count"] = 0
+            return payload
+
+        def _send_brief(self) -> None:
+            self._send_json(200, self._brief_payload())
+
         # -- 唯一的分发入口 --
         def _dispatch(self) -> None:
             raw_len = self._parse_content_length()
@@ -234,6 +272,17 @@ def _make_handler(root: Path, tokens: frozenset[str], policy, ref_key):
                 else:
                     self._send_json(200, {"ok": True, "transport": "streamable-http",
                                           "read_only": True})
+                return
+
+            if path == BRIEF_PATH:
+                if self.command != "GET":
+                    self._send(405, b"", extra={"Allow": "GET"})
+                    return
+                if not self._bearer_ok():
+                    self._send(401, b"", extra={"WWW-Authenticate": "Bearer"},
+                               close=True)
+                    return
+                self._send_brief()
                 return
 
             if path != MCP_PATH:

@@ -7,7 +7,9 @@ initialize / tools/list 恰好五个 / memory_search 命中 / 伪造 ref 稳定�
 参数自声明 scope 被拒 / 未知方法 -32601 / 通知 202 空体 / 坏 JSON 400+-32700 /
 GET /mcp 405+Allow / 未知路径 404 / 401 与正确令牌 200 / 64 KiB 上限 413 /
 /health 不泄露路径与库名 / 调用前后库只读不变 / 缺库不崩 /
-非回环无令牌拒绝启动（工厂 ConfigError、main 退出码 2）/ 非对象正文 -32600。
+非回环无令牌拒绝启动（工厂 ConfigError、main 退出码 2）/ 非对象正文 -32600；
+以及 task-17 的 GET /brief：令牌 200/无令牌 401、POST+HEAD 405、空库 block=""、
+缺库 fail-open 稳定码、env scope/level 可见性、truncated 与行/字节预算。
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import json
 import sqlite3
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -390,3 +393,161 @@ def test_missing_db_initialize_ok_call_readable_error(tmp_path):
         assert payload["code"] == "DB_UNAVAILABLE"
         assert set(payload) == {"code", "request_id"}
         assert (root / mcp.DB_FILENAME).exists() is False
+
+
+# ---------- /brief：只读注入块端点 ----------
+
+BRIEF_TOKEN = "unit-brief-7c2e91"
+
+
+def _recent_events(events, *, age_ms=60_000):
+    """把合成事件的 ts_ms 平移到「当前时间 - age_ms」附近，让 days=7 窗口可见。"""
+    now = int(time.time() * 1000)
+    last = max(int(e["ts_ms"]) for e in events)
+    delta = now - int(age_ms) - last
+    return [dict(e, ts_ms=int(e["ts_ms"]) + delta) for e in events]
+
+
+def _make_db_recent(root: Path, *, sids=("s-1",), age_ms=60_000) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    db = sea_schema.connect(root / mcp.DB_FILENAME)
+    try:
+        for sid in sids:
+            events = _recent_events(fx.two_turn_session(sid), age_ms=age_ms)
+            sea_ingest.archive(db, fx.batch(sid, events))
+            sea_project.project(db, sid)
+    finally:
+        db.close()
+    return root
+
+
+def _get(port, path, token=None):
+    headers = {}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    return _request(port, "GET", path, headers=headers)
+
+
+def _brief(port, token=BRIEF_TOKEN):
+    status, headers, body = _get(port, "/brief", token=token)
+    return status, headers, json.loads(body) if body else None
+
+
+def test_brief_with_token_returns_block_and_is_readonly(tmp_path):
+    root = _make_db_recent(tmp_path / "data")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (data_root, port):
+        before = _snapshot(data_root)
+        status, headers, payload = _brief(port)
+        assert status == 200
+        assert headers["Content-Type"] == "application/json"
+        assert set(payload) == {"block", "items", "truncated", "count"}
+        assert payload["block"].startswith("[记忆之海·最近活动]")
+        assert len(payload["block"].splitlines()) > 0
+        assert payload["items"] and payload["count"] == len(payload["items"])
+        assert payload["truncated"] is False
+        # 不泄露路径/库名/SQL
+        status, _headers, body = _get(port, "/brief", token=BRIEF_TOKEN)
+        text = body.decode("utf-8")
+        for bad in (str(data_root), mcp.DB_FILENAME, "SELECT", "sqlite"):
+            assert bad not in text
+        assert _snapshot(data_root) == before          # 只读
+        # 不影响既有端点
+        assert _get(port, "/health")[0] == 200
+        assert _post_rpc(port, {"jsonrpc": "2.0", "id": 9,
+                                "method": "initialize"},
+                         token=BRIEF_TOKEN)[0] == 200
+
+
+def test_brief_without_or_wrong_token_401(tmp_path):
+    root = _make_db_recent(tmp_path / "data")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        status, headers, body = _get(port, "/brief")
+        assert status == 401
+        assert headers["WWW-Authenticate"] == "Bearer"
+        assert BRIEF_TOKEN.encode() not in body
+        assert _get(port, "/brief", token="wrong-token")[0] == 401
+        assert _get(port, "/brief", token=BRIEF_TOKEN)[0] == 200
+
+
+def test_brief_post_and_head_405_allow_get(tmp_path):
+    root = _make_db_recent(tmp_path / "data")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        auth = {"Authorization": f"Bearer {BRIEF_TOKEN}",
+                "Content-Type": "application/json"}
+        status, headers, body = _request(port, "POST", "/brief",
+                                         body=b"{}", headers=auth)
+        assert status == 405
+        assert headers["Allow"] == "GET"
+        assert body == b""
+        status, headers, body = _request(port, "HEAD", "/brief", headers=auth)
+        assert status == 405
+        assert headers["Allow"] == "GET"
+        # 未知路径仍 404
+        assert _get(port, "/brief/extra", token=BRIEF_TOKEN)[0] == 404
+
+
+def test_brief_empty_db_returns_empty_block_200(tmp_path):
+    root = tmp_path / "data"
+    root.mkdir()
+    sea_schema.connect(root / mcp.DB_FILENAME).close()
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        status, _headers, payload = _brief(port)
+        assert status == 200
+        assert payload == {"block": "", "items": [], "truncated": False,
+                           "count": 0}
+
+
+def test_brief_missing_db_fail_open_stable_error(tmp_path):
+    missing = tmp_path / "nowhere"
+    with _server(tmp_path, token=BRIEF_TOKEN, root=missing) as (data_root, port):
+        status, _headers, payload = _brief(port)
+        assert status == 200
+        assert payload["block"] == "" and payload["items"] == []
+        assert payload["count"] == 0 and payload["truncated"] is False
+        assert payload["error"] == httpf.CODE_BRIEF_UNAVAILABLE
+        text = json.dumps(payload, ensure_ascii=False)
+        assert str(data_root) not in text and mcp.DB_FILENAME not in text
+        assert (data_root / mcp.DB_FILENAME).exists() is False
+
+
+def test_brief_respects_env_policy(tmp_path, monkeypatch):
+    root = _make_db_recent(tmp_path / "data")
+    # scope 不可见 → 空块 200
+    monkeypatch.setenv("APCA_SCOPES", "team")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        status, _headers, payload = _brief(port)
+        assert status == 200
+        assert payload["block"] == "" and payload["count"] == 0
+    # level 不可见 → 空块 200
+    monkeypatch.setenv("APCA_SCOPES", "private")
+    monkeypatch.setenv("APCA_LEVELS", "opinion")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        assert _brief(port)[2]["block"] == ""
+    # 可见 → 非空
+    monkeypatch.setenv("APCA_LEVELS", "fact")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        payload = _brief(port)[2]
+        assert payload["block"] != "" and payload["count"] >= 1
+
+
+def test_brief_truncated_over_item_cap(tmp_path):
+    sids = tuple(f"s-{i}" for i in range(1, 11))  # 10 会话 × 1 切片 = 10 行
+    root = _make_db_recent(tmp_path / "data", sids=sids)
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        payload = _brief(port)[2]
+        assert payload["truncated"] is True
+        assert len(payload["items"]) == 8            # MAX_ITEMS
+        assert payload["count"] == 8
+        assert len(payload["block"].splitlines()) <= 50
+
+
+def test_brief_block_within_line_and_byte_budget(tmp_path):
+    root = _make_db_recent(tmp_path / "data")
+    with _server(tmp_path, token=BRIEF_TOKEN, root=root) as (_root, port):
+        block = _brief(port)[2]["block"]
+        assert block
+        lines = block.splitlines()
+        assert 1 < len(lines) <= 50
+        assert len(block.encode("utf-8")) <= 4096
+        assert lines[0] == "[记忆之海·最近活动]"
+        assert "（共 " in lines[-1]

@@ -1,15 +1,27 @@
-# Installed by plugin_manager; placeholders are replaced with real paths.
+# apca-memory-inject · 安装模板（一个插件、一个地址 + 一个令牌）
+#
+# 用法：把下面的 __APCA_SERVER_URL__ / __APCA_TOKEN__ 填成你的记忆中心值，其余保持默认：
+#   serverUrl: http://<记忆中心>:8081      （只读面 baseUrl，不要带 /brief）
+#   token:     <与 MCP 同一枚 Bearer 令牌>
+# 插件会自动推导 /brief 与内置 sync.cjs，不需要再配 briefUrl / syncNode / syncScript。
+# 注入按节律执行：新会话/白天首刷/≥injectMinIntervalMs 才贴；状态可用 memory_brief_status 或 status.cjs 查询。
 - insert:
     - id: apca-memory-inject
       name: '@local/apca-memory-inject'
       config:
-        root: '__APCA_DATA_DIR__'
-        python: '__APCA_PYTHON__'
-        appRoot: '__APCA_APP_ROOT__'
-        caller: owner
-        scopes: 'private,project'
-        levels: fact
-        channels: ''
-        days: 7
-        timeoutMs: 2500
+        # ---- 必填 2 项 ----
+        serverUrl: '__APCA_SERVER_URL__'
+        token: '__APCA_TOKEN__'
+        # ---- 基础 6 项（默认值如下，通常不用改）----
+        scopes: 'private'
         enabled: true
+        captureEnabled: true
+        injectEnabled: true
+        syncMinIntervalMs: 30000
+        days: 7
+        # ---- 注入节律 5 项（默认值如下，通常不用改）----
+        dayStartHour: 8
+        dayEndHour: 22
+        dayFirstInput: true
+        injectMinIntervalMs: 10800000
+        # maxPerDay: 6
