@@ -206,7 +206,7 @@ def f7(db: sqlite3.Connection) -> str:
     assert pieces == [(0, 2000), (2000, 3000)], f"切分不对：{pieces}"
     body = "\n".join(row[0] for row in db.execute(
         "SELECT text FROM apca_sea_slices WHERE sid=?", (sid,)))
-    assert "丁" * 3000 in body, "拼回的正文丢字"
+    assert "字" * 3000 in body, "拼回的正文丢字"
     assert len(body) == 3000 + 1 + len("已记下。"), f"正文长度异常：{len(body)}"
     return "2000+1000 两片，拼回不丢字"
 
