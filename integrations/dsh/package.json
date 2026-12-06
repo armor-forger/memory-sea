@@ -1,0 +1,20 @@
+{
+  "name": "@local/apca-memory-inject",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Append a short recent-activity block from APCA memory at the first step of a DSH session.",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ]
+}
