@@ -104,5 +104,5 @@ def polluted_session(sid: str = "s-2") -> list[dict]:
 
 
 def long_session(sid: str = "s-3", size: int = 3000) -> list[dict]:
-    body = "丁" * size
+    body = "字" * size
     return turn(0, body, "已记下。", end="completed")[0]
