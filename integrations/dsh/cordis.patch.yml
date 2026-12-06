@@ -1,0 +1,15 @@
+# Installed by plugin_manager; placeholders are replaced with real paths.
+- insert:
+    - id: apca-memory-inject
+      name: '@local/apca-memory-inject'
+      config:
+        root: '__APCA_DATA_DIR__'
+        python: '__APCA_PYTHON__'
+        appRoot: '__APCA_APP_ROOT__'
+        caller: owner
+        scopes: 'private,project'
+        levels: fact
+        channels: ''
+        days: 7
+        timeoutMs: 2500
+        enabled: true
