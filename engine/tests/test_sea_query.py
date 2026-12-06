@@ -181,7 +181,7 @@ def test_non_final_assistant_not_expandable(tmp_path):
 def test_summary_and_excerpt_clipped(tmp_path):
     q, path = _build(tmp_path, [("s-3", fx.long_session("s-3", size=3000))], _policy())
     try:
-        ref = q.memory_search(query="丁")["matches"][0]["ref"]
+        ref = q.memory_search(query="字")["matches"][0]["ref"]
         s = q.memory_fetch(ref=ref, expand="summary")
         assert len(s["items"][0]["text"]) <= 301 and s["truncated"] is True
         e = q.memory_fetch(ref=ref, expand="excerpt")
